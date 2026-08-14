@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PolySudoku Product - Level Infinite</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h1 { margin-bottom: 5px; color: #38bdf8; text-align: center; }
+        .level-badge {
+            background-color: #38bdf8;
+            color: #0f172a;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.9em;
+            font-weight: bold;
+            margin-bottom: 15px;
+        }
+
+        .rule-box {
+            background-color: #1e293b;
+            padding: 12px 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            text-align: center;
+            border: 1px solid #334155;
+            max-width: 500px;
+            font-size: 0.95em;
+            line-height: 1.4;
+        }
+        .rule-box span { color: #f43f5e; font-weight: bold; }
+
+        /* Grid 5x5 */
+        .grid-container {
+            display: grid;
+            grid-template-columns: 90px repeat(4, 95px);
+            grid-template-rows: 60px repeat(4, 60px);
+            gap: 4px;
+            background-color: #334155;
+            padding: 10px;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+
+        .cell {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            border-radius: 6px;
+            font-size: 0.95em;
+            text-align: center;
+        }
+
+        .corner-cell {
+            background-color: #0f172a;
+            color: #f43f5e;
+            font-size: 1.4em;
+            border: 2px solid #f43f5e;
+        }
+
+        .header-cell {
+            background-color: #1e293b;
+            color: #38bdf8;
+            border: 2px solid #38bdf8;
+        }
+
+        .inner-cell {
+            background-color: #0f172a;
+            color: #e2e8f0;
+            border: 1px solid #475569;
+        }
+
+        select, input {
+            width: 85%;
+            height: 65%;
+            background-color: #1e293b;
+            color: #f43f5e;
+            border: 2px solid #f43f5e;
+            border-radius: 6px;
+            font-size: 0.9em;
+            font-weight: bold;
+            text-align: center;
+            outline: none;
+        }
+
+        input {
+            color: #4ade80;
+            border-color: #4ade80;
+        }
+
+        .action-btns {
+            display: flex;
+            gap: 12px;
+            margin-top: 20px;
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 1em;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .btn-check { color: #0f172a; background-color: #38bdf8; }
+        .btn-check:hover { background-color: #7dd3fc; }
+
+        .btn-next { color: #fff; background-color: #10b981; display: none; }
+        .btn-next:hover { background-color: #34d399; }
+
+        .btn-random { color: #fff; background-color: #6366f1; }
+        .btn-random:hover { background-color: #818cf8; }
+
+        #result {
+            margin-top: 15px;
+            font-weight: bold;
+            font-size: 1.1em;
+            height: 30px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>✖️ PolySudoku Product Grid</h1>
+    <div class="level-badge" id="level-badge">Level 1</div>
+    
+    <div class="rule-box">
+        1. <b>Header Baris & Kolom</b> berisi 4 suku acak tanpa kembar.<br>
+        2. <b>Isi Grid</b> adalah hasil perkalian suku Baris & Kolom ($Baris \times Kolom$).<br>
+        3. Gunakan perkalian/pemfaktoran untuk menebak sel yang kosong!
+    </div>
+
+    <div class="grid-container" id="grid"></div>
+
+    <div class="action-btns">
+        <button class="btn-check" onclick="checkGame()">Cek Jawaban</button>
+        <button class="btn-next" id="btn-next" onclick="nextLevel()">Lanjut Level Berikutnya ➔</button>
+        <button class="btn-random" onclick="initNewGame()">🔄 Acak Soal Baru</button>
+    </div>
+
+    <div id="result"></div>
+
+    <script>
+        // Bank Suku-Suku Polinomial untuk diacak
+        const POOL_QUADRATIC = ["x²", "2x²", "3x²", "-x²", "-2x²"];
+        const POOL_LINEAR_1  = ["x", "2x", "3x", "4x", "5x"];
+        const POOL_LINEAR_2  = ["-x", "-2x", "-3x", "-4x"];
+        const POOL_CONST     = ["1", "2", "3", "4", "5", "-1", "-2", "-3"];
+
+        let currentLevel = 1;
+        let termsSet = [];
+        let rowSol = [], colSol = [];
+        let hiddenRowIdx = [], hiddenColIdx = [];
+        let hiddenGridCells = [];
+
+        // Fungsi Helper: Parse & Perkalian Suku Polinomial Otomatis
+        function multiplyPolynomialTerms(t1, t2) {
+            const parse = (t) => {
+                let coef = 1, deg = 0;
+                let str = t.trim();
+                if (str.includes("x²")) {
+                    deg = 2;
+                    let c = str.replace("x²", "");
+                    coef = c === "" ? 1 : (c === "-" ? -1 : parseInt(c));
+                } else if (str.includes("x")) {
+                    deg = 1;
+                    let c = str.replace("x", "");
+                    coef = c === "" ? 1 : (c === "-" ? -1 : parseInt(c));
+                } else {
+                    deg = 0;
+                    coef = parseInt(str);
+                }
+                return { coef, deg };
+            };
+
+            const p1 = parse(t1);
+            const p2 = parse(t2);
+
+            const resCoef = p1.coef * p2.coef;
+            const resDeg = p1.deg + p2.deg;
+
+            let resStr = "";
+            if (resCoef === -1 && resDeg > 0) resStr = "-";
+            else if (resCoef !== 1 || resDeg === 0) resStr = resCoef.toString();
+
+            if (resDeg === 4) resStr += "x⁴";
+            else if (resDeg === 3) resStr += "x³";
+            else if (resDeg === 2) resStr += "x²";
+            else if (resDeg === 1) resStr += "x";
+
+            return resStr;
+        }
+
+        function shuffle(array) {
+            return array.sort(() => Math.random() - 0.5);
+        }
+
+        function generateLevel() {
+            // Pick 4 unique terms from pool
+            termsSet = [
+                POOL_QUADRATIC[Math.floor(Math.random() * POOL_QUADRATIC.length)],
+                POOL_LINEAR_1[Math.floor(Math.random() * POOL_LINEAR_1.length)],
+                POOL_LINEAR_2[Math.floor(Math.random() * POOL_LINEAR_2.length)],
+                POOL_CONST[Math.floor(Math.random() * POOL_CONST.length)]
+            ];
+
+            rowSol = shuffle([...termsSet]);
+            colSol = shuffle([...termsSet]);
+
+            // Sembunyikan 2 Header Baris & 2 Header Kolom secara acak
+            hiddenRowIdx = shuffle([0, 1, 2, 3]).slice(0, 2);
+            hiddenColIdx = shuffle([0, 1, 2, 3]).slice(0, 2);
+
+            // Sembunyikan 3-4 sel perkalian secara acak
+            hiddenGridCells = [];
+            let allCoords = [];
+            for(let r=0; r<4; r++){
+                for(let c=0; c<4; c++){
+                    allCoords.push({r, c});
+                }
+            }
+            hiddenGridCells = shuffle(allCoords).slice(0, 4);
+        }
+
+        function renderBoard() {
+            document.getElementById("level-badge").innerText = `Level ${currentLevel}`;
+            document.getElementById("result").innerText = "";
+            document.getElementById("btn-next").style.display = "none";
+
+            const grid = document.getElementById("grid");
+            grid.innerHTML = "";
+
+            // Corner
+            const corner = document.createElement("div");
+            corner.className = "cell corner-cell";
+            corner.innerText = "✖️";
+            grid.appendChild(corner);
+
+            // Header Kolom
+            for (let c = 0; c < 4; c++) {
+                const cell = document.createElement("div");
+                cell.className = "cell header-cell";
+                if (hiddenColIdx.includes(c)) {
+                    const select = document.createElement("select");
+                    select.id = `col-header-${c}`;
+                    select.innerHTML = `<option value="">?</option>` + 
+                        termsSet.map(t => `<option value="${t}">${t}</option>`).join('');
+                    cell.appendChild(select);
+                } else {
+                    cell.innerText = colSol[c];
+                }
+                grid.appendChild(cell);
+            }
+
+            // Baris
+            for (let r = 0; r < 4; r++) {
+                // Header Baris
+                const rowHeader = document.createElement("div");
+                rowHeader.className = "cell header-cell";
+                if (hiddenRowIdx.includes(r)) {
+                    const select = document.createElement("select");
+                    select.id = `row-header-${r}`;
+                    select.innerHTML = `<option value="">?</option>` + 
+                        termsSet.map(t => `<option value="${t}">${t}</option>`).join('');
+                    rowHeader.appendChild(select);
+                } else {
+                    rowHeader.innerText = rowSol[r];
+                }
+                grid.appendChild(rowHeader);
+
+                // Sel Perkalian
+                for (let c = 0; c < 4; c++) {
+                    const cell = document.createElement("div");
+                    cell.className = "cell inner-cell";
+
+                    const isHidden = hiddenGridCells.some(item => item.r === r && item.c === c);
+
+                    if (isHidden) {
+                        const input = document.createElement("input");
+                        input.type = "text";
+                        input.id = `cell-${r}-${c}`;
+                        input.placeholder = "?";
+                        cell.appendChild(input);
+                    } else {
+                        cell.innerText = multiplyPolynomialTerms(rowSol[r], colSol[c]);
+                    }
+                    grid.appendChild(cell);
+                }
+            }
+        }
+
+        function checkGame() {
+            let correct = true;
+            let complete = true;
+
+            // Cek Header Baris
+            hiddenRowIdx.forEach(r => {
+                const val = document.getElementById(`row-header-${r}`).value;
+                if (!val) complete = false;
+                if (val !== rowSol[r]) correct = false;
+            });
+
+            // Cek Header Kolom
+            hiddenColIdx.forEach(c => {
+                const val = document.getElementById(`col-header-${c}`).value;
+                if (!val) complete = false;
+                if (val !== colSol[c]) correct = false;
+            });
+
+            // Cek Sel Perkalian
+            hiddenGridCells.forEach(({r, c}) => {
+                const inputVal = document.getElementById(`cell-${r}-${c}`).value.replace(/\s+/g, '').toLowerCase();
+                const expectedVal = multiplyPolynomialTerms(rowSol[r], colSol[c]).toLowerCase();
+                
+                if (!inputVal) complete = false;
+                if (inputVal !== expectedVal) correct = false;
+            });
+
+            const resultDiv = document.getElementById("result");
+            if (!complete) {
+                resultDiv.style.color = "#fbbf24";
+                resultDiv.innerText = "⚠️ Masih ada kotak yang belum diisi!";
+            } else if (correct) {
+                resultDiv.style.color = "#4ade80";
+                resultDiv.innerText = "🎉 JAWABAN BENAR! Kamu berhasil menyelesaikan level ini!";
+                document.getElementById("btn-next").style.display = "inline-block";
+            } else {
+                resultDiv.style.color = "#f43f5e";
+                resultDiv.innerText = "❌ Masih ada yang keliru. Coba periksa koefisien atau pangkatnya!";
+            }
+        }
+
+        function initNewGame() {
+            generateLevel();
+            renderBoard();
+        }
+
+        function nextLevel() {
+            currentLevel++;
+            initNewGame();
+        }
+
+        // Jalankan game saat halaman di-load
+        initNewGame();
+    </script>
+</body>
+</html>
